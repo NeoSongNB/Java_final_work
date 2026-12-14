@@ -24,6 +24,10 @@ public class ApiException extends RuntimeException {
         return new ApiException(400, "VALIDATION_FAILED", message, details);
     }
 
+    public static ApiException clarification(String message) {
+        return new ApiException(400, "CLARIFICATION_NEEDED", message, null);
+    }
+
     public static ApiException notFound(String entity) {
         return new ApiException(404, "NOT_FOUND", "找不到" + entity, null);
     }
