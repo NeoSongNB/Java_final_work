@@ -28,6 +28,28 @@ java -jar backend/target/java-final-work-0.1.0.jar
 
 相对路径以进程工作目录为准。数据库、日程与操作日志使用不同文件。课程资料每行按 `ref|章节|标题|摘要|正文` 编写，ref 唯一。运行记录放在被 Git 忽略的 `data/` 下。模型请求和响应日志在适配器中关闭。
 
+### 豆包与真实联调
+
+方舟文本模型使用独立的 Ark API Key。完成本轮预算确认后，在一个临时 PowerShell 会话中把凭据注入 `APP_MODEL_API_KEY`，然后指定方舟直连地址和模型。真实联调用例要求同一官方路由和模型。
+
+```powershell
+$env:APP_MODEL_BASE_URL = 'https://ark.cn-beijing.volces.com/api/v3'
+$env:APP_MODEL_NAME = 'doubao-seed-2-1-lite-260915'
+$arkInput = Read-Host '火山方舟文本 API Key' -AsSecureString
+$env:APP_MODEL_API_KEY = [System.Net.NetworkCredential]::new('', $arkInput).Password
+$env:JAVA_STUDY_ARK_LIVE = 'true'
+try {
+    mvn -B -ntp -f backend/pom.xml '-Dtest=ArkLiveStudyIT#executesPhaseOneAgainstArk' test
+} finally {
+    Remove-Item Env:APP_MODEL_API_KEY,Env:APP_MODEL_BASE_URL,Env:APP_MODEL_NAME,Env:JAVA_STUDY_ARK_LIVE -ErrorAction SilentlyContinue
+    $arkInput.Dispose()
+}
+```
+
+`ArkLiveStudyIT` 使用临时 SQLite 和文件目录，从会话创建走到重启和逾期提醒。完整流程最多发送 9 次模型请求，LangChain4j 不自动重试。测试记录请求数、响应数、工具调用、模型与 token 用量。方舟结构化请求使用 JSON Object 模式，确认请求注册 `writeSchedule` 工具。方舟请求将思考级别设为 `none`，控制推理用量。[火山方舟 Chat Completions API](https://www.volcengine.com/docs/82379/1494384)
+
+如果验收执行到首次确认和一次任务完成后中断，JUnit 会保留隔离测试目录。可将 `JAVA_STUDY_ARK_RESUME_DIR` 指向该目录，显式执行 `mvn -B -ntp -f backend/pom.xml '-Dtest=ArkLiveStudyIT#resumesReplanFromConfirmedFixture' test`。续跑复制数据库与 TXT 文件并核对计划版本和完成记录，发送最多 3 次模型请求，覆盖重排预览、确认和重启。
+
 ## 业务流程
 
 1. `AssistantService` 用 LangChain4j 的结构化 DTO 提取意图与约束。进程内窗口记忆按会话隔离，SQLite 保存业务上下文。日期使用 `Asia/Shanghai` 业务时钟，考试当天不排任务。结构化请求缺少目标或考试日时返回校验错误，多轮对话会追问。
@@ -143,4 +165,4 @@ Invoke-RestMethod "$api/plans/$($result.plan.id)/progress"
 
 - `PhaseOneIntegrationTest` 使用固定上海时区时钟、隔离的 SQLite 和模拟 ChatModel，覆盖三个指定案例、剩余任务重排、确认权限与幂等、坏 JSON、超时与限流映射、文件恢复、外键和事务回滚。
 - `ModelHttpIntegrationTest` 用回环地址模拟 OpenAI 兼容 API，实际使用 LangChain4j HTTP 客户端收发结构化输出和工具消息，校验 SQLite 落库及日程同步。
-- 真实供应商端到端调用未执行，待使用经确认的供应商、模型和凭据验证。
+- 2026-12-14 直连方舟 `doubao-seed-2-1-lite-260915` 完成真实联调。执行覆盖多轮追问、生成、自然语言修改、两次真实 `writeSchedule`、SQLite 及日程同步、标记完成、重排和重启提醒。最后一段在原隔离数据库的版本 2 检查点上续跑，通过后恢复版本 3。三段联调共 13 次请求，方舟返回用量合计为输入 14,637 tokens、输出 2,130 tokens。
