@@ -1,0 +1,22 @@
+{
+  "name": "java-study-workbench",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "vue-tsc --noEmit",
+    "build": "vue-tsc --noEmit && vite build"
+  },
+  "dependencies": {
+    "@lucide/vue": "1.91.0",
+    "vue": "3.5.47"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "6.1.1",
+    "playwright-core": "1.51.1",
+    "typescript": "5.9.3",
+    "vite": "8.4.2",
+    "vue-tsc": "3.1.8"
+  }
+}

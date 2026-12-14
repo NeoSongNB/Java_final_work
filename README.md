@@ -1,17 +1,30 @@
 # Java_final_work
 
-基于 LangChain4j 的个人 Java 考试复习助理。阶段一交付 Spring Boot REST 后端、SQLite 数据库、课程资料与自动化测试。用户可在多轮对话中补齐复习约束，预览计划或调整方案，明确确认后写入正式计划与本地日程。系统记录任务完成情况，在启动时提醒逾期未完成任务，并按进度重排剩余任务。
+基于 LangChain4j 的个人 Java 考试复习助理。Vue 3 工作台提供多轮对话、计划预览和确认、课程资料、任务进度、剩余任务重排及本地日程。明确确认后，Spring Boot 后端通过工具落库并生成日程；启动时恢复正式计划和任务状态，并提醒逾期未完成任务。
 
 ## 本地运行
 
-需要 JDK 17+ 和 Maven。源码按 Java 17 编译，阶段一本机验证使用 JDK 25.0.3 和 Maven 3.9.16。先在仓库根目录执行以下命令。
+需要 JDK 17+、Maven 和 Node.js 20.19+（20.x）或 22.12+。本机使用 JDK 25.0.3、Maven 3.9.16 和 Node.js 22.18.0 验证，Java 源码按 Java 17 编译。以下命令在仓库根目录运行，将前端构建产物打包到可独立启动的 Spring Boot JAR。
 
 ```powershell
-mvn -B -ntp -f backend/pom.xml clean verify
+npm --prefix frontend ci
+npm --prefix frontend run build
+mvn -B -ntp -f backend/pom.xml -Pwith-frontend clean verify
 java -jar backend/target/java-final-work-0.1.0.jar
 ```
 
-服务默认绑定 `127.0.0.1:8080`。执行 `Invoke-RestMethod http://127.0.0.1:8080/api/health` 检查服务、数据库和课程资料。自动化测试使用临时目录和模拟模型，全量执行无需联网请求模型。未配置模型时，生成、对话等需要模型的操作返回 `503 MODEL_UNAVAILABLE`，健康检查、资料、已有计划和日程仍可访问。
+打开 `http://127.0.0.1:8080/` 进入工作台。页面和 REST 同源，服务默认绑定本机回环地址。执行 `Invoke-RestMethod http://127.0.0.1:8080/api/health` 可检查服务、数据库和课程资料。自动化测试使用临时目录与模拟模型，常规回归无需联网请求模型。未配置模型时，生成、对话等需要模型的操作返回 `503 MODEL_UNAVAILABLE`，健康检查、资料、已有计划和日程仍可访问。
+
+开发时分别运行后端和 Vite。Vite 默认将 `/api` 代理到 `http://127.0.0.1:8080`，后端使用其他端口时在启动 Vite 的终端设置 `STUDY_BACKEND_URL`。
+
+```powershell
+# 终端一
+mvn -B -ntp -f backend/pom.xml spring-boot:run
+# 终端二
+npm --prefix frontend run dev
+```
+
+`frontend/src/api` 包装 HTTP 与错误，`src/types` 定义真实接口 DTO，`src/composables` 管理会话、正式计划、候选提案与任务状态，`src/components` 和 `src/views` 实现工作台。前端只访问 Java 的 `/api`，模型凭据由后端进程环境读取。
 
 | 环境变量 | 默认值或用途 |
 | --- | --- |
@@ -51,6 +64,21 @@ try {
 如果验收执行到首次确认和一次任务完成后中断，JUnit 会保留隔离测试目录。可将 `JAVA_STUDY_ARK_RESUME_DIR` 指向该目录，显式执行 `mvn -B -ntp -f backend/pom.xml '-Dtest=ArkLiveStudyIT#resumesReplanFromConfirmedFixture' test`。续跑复制数据库与 TXT 文件并核对计划版本和完成记录，发送最多 3 次模型请求，覆盖重排预览、确认和重启。
 
 ## 业务流程
+
+```mermaid
+flowchart LR
+    UI[Vue 工作台] --> REST[Spring Boot REST]
+    REST --> Services[会话与计划服务]
+    Services --> AI[LangChain4j 豆包适配]
+    Services --> JDBC[JDBC / SQLite]
+    AI --> Candidate[生成与校验候选提案]
+    Candidate --> UI
+    REST -->|明确确认| Grant[单次授权与版本校验]
+    Grant -->|真实 Tool Calling| Tool[CalendarTool]
+    Tool --> JDBC
+    JDBC --> Files[日程 TXT 投影]
+    JDBC --> Reminders[进度和逾期提醒]
+```
 
 1. `AssistantService` 用 LangChain4j 的结构化 DTO 提取意图与约束。进程内窗口记忆按会话隔离，SQLite 保存业务上下文。日期使用 `Asia/Shanghai` 业务时钟，考试当天不排任务。结构化请求缺少目标或考试日时返回校验错误，多轮对话会追问。
 2. `PlanService` 和 `ReplanService` 将约束、有效 task ID 及课程资料交给模型。Java 校验出处、日期、分钟及冻结的完成记录，候选方案写入 `proposals`。初次安排分配稳定 UUID，修改保留原任务 ID。重排只允许移动现有未完成任务的日期。若今日已完成时长超过新额度，预览显示冲突提示，只有明确确认才应用方案。
@@ -96,6 +124,18 @@ try {
 | POST | `/api/plans/{id}/replan` | 预览剩余任务重排与差异 |
 | GET | `/api/schedule` | 返回正式日程内容和同步状态 |
 | POST | `/api/schedule/sync` | 重试同步已确认日程 |
+
+| 用途 | 请求参数 | 主要响应字段 |
+| --- | --- | --- |
+| 创建会话、对话 | 创建无需请求体；对话为 `{sessionId,message,planId?}` | `sessionId`；`kind,message,missingFields?,proposal?,plan?,progress?` |
+| 结构化草稿 | `{sessionId,constraints:{goal,startDate,examDate,weekdayMinutes,weekendMinutes,preferences?}}` | `id,proposalId,planId,baseVersion,kind,status,candidate,tasks,summary,changes,beforeSummary,afterSummary,validation` |
+| 修改、重排 | 修改为 `{sessionId,instruction}`；重排支持 `{sessionId,instruction?,availability?:{weekdayMinutes,weekendMinutes}}` | 提案；修改需要澄清时返回 `kind: QUESTION` |
+| 确认、拒绝 | 确认为 `{sessionId,confirmed:true,baseVersion?}`；拒绝为 `{sessionId}` | 确认返回 `proposalId,status,alreadyApplied,plan,scheduleSynced,message`；拒绝返回提案 |
+| 计划、任务 | 路径参数是计划或任务 ID；任务查询支持 `status`、`overdue`，工作台按日期进一步筛选 | 计划含约束、`version,tasks`；任务含 `id,planId,title,date,estimatedMinutes,sourceRef,status,completedAt,overdue` |
+| 完成、进度 | 完成无需请求体 | `task,planVersion,alreadyCompleted,scheduleSynced,message`；进度含 `total,completed,pending,overdue,completionRate` |
+| 日程、资料 | 日程同步无需请求体；知识点详情使用 `ref` | 日程为 `content,synced,message`；知识点为 `ref,chapter,title,summary,content`，列表省略正文 |
+
+对话枚举为 `QUESTION / PROPOSAL / PLAN / PROGRESS / MESSAGE`。任务状态为 `PENDING / COMPLETED`，逾期通过 `overdue` 计算。提案类型为 `CREATE / UPDATE / REPLAN`，状态为 `PENDING / APPLIED / REJECTED / SUPERSEDED`，差异类型为 `ADDED / REMOVED / UPDATED`。常见错误为 HTTP 400 `INVALID_INPUT / VALIDATION_FAILED / CLARIFICATION_NEEDED`、404 `NOT_FOUND`、409 `STALE_PROPOSAL / INVALID_STATE`、502 `MODEL_ERROR`、503 `MODEL_UNAVAILABLE` 和 500 `INTERNAL_ERROR`。日程文件错误通过成功响应内的同步字段表达，因为 SQLite 业务事务可能已经提交。
 
 ### 请求与响应示例
 
