@@ -103,7 +103,8 @@ class PhaseOneIntegrationTest {
                 {"intent":"GENERATE","constraints":{"weekendMinutes":60},"needsClarification":false}
                 """, "Java 考试复习", "weekdayMinutes");
         model.checkAndReply(tasksJson(List.of(task("复习线程", MONDAY, 30, THREAD),
-                task("周五练习", FRIDAY, 45, REVIEW))), "JAVA-THREAD-01", "Runnable", "2026-12-25", "45");
+                task("周五练习", FRIDAY, 45, REVIEW))), "JAVA-THREAD-01", "Runnable", "2026-12-25", "45",
+                "周五考，周末每天60分钟");
         JsonNode reply = chat(session, "周五考，周末每天60分钟");
         assertThat(reply.path("kind").asText()).isEqualTo("PROPOSAL");
         JsonNode proposal = reply.path("proposal");
@@ -221,7 +222,7 @@ class PhaseOneIntegrationTest {
 
         String before = Files.readString(directory.resolve("schedule.txt"));
         model.checkAndReply(placements(overdueId, "2026-12-15", futureId, "2026-12-16"),
-                "完成一", "完成二", "2026-12-14", overdueId, futureId);
+                "完成一", "完成二", "availableDays", "availableMinutes", "originalDate", overdueId, futureId);
         var preview = request(post(previewRoute), Map.of("sessionId", session, "availability",
                 Map.of("weekdayMinutes", 25, "weekendMinutes", 60)), 200).path("data");
         assertThat(preview.at("/validation/warnings/0").asText()).contains("今日已完成用时超过新额度");

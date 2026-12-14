@@ -37,7 +37,7 @@ class ModelHttpIntegrationTest {
     static class Fixture {
         @Bean @Primary
         ChatModel loopbackModel(@Value("${wire.base-url}") String url) {
-            return ModelConfiguration.openAiCompatible(url, "loopback-test-token", "test-model", Duration.ofSeconds(5));
+            return ModelConfiguration.openAiCompatible(url, "loopback-test-token", "test-model", Duration.ofSeconds(5), true);
         }
 
         @Bean @Primary
@@ -99,6 +99,7 @@ class ModelHttpIntegrationTest {
         try (var app = new SpringApplicationBuilder(StudyApplication.class, Fixture.class).web(WebApplicationType.NONE)
                 .run("--spring.main.banner-mode=off", "--logging.level.root=WARN",
                         "--wire.base-url=http://127.0.0.1:" + server.getAddress().getPort() + "/v1",
+                        "--app.model.base-url=" + ModelConfiguration.ARK_URL,
                         "--app.database=" + directory.resolve("study.db"),
                         "--app.schedule=" + directory.resolve("schedule.txt"),
                         "--app.operations=" + directory.resolve("operations.txt"))) {
@@ -115,8 +116,12 @@ class ModelHttpIntegrationTest {
             assertThat(Files.readString(directory.resolve("schedule.txt"))).contains("JAVA-THREAD-01");
             assertThat(calls).hasSize(3);
             assertThat(calls.get(0).path("tools").isMissingNode()).isTrue();
+            assertThat(calls.get(0).at("/response_format/type").asText()).isEqualTo("json_object");
+            assertThat(calls.get(0).path("reasoning_effort").asText()).isEqualTo("none");
             assertThat(calls.get(0).path("messages").toString()).contains("JAVA-THREAD-01", "Java 线程");
             assertThat(calls.get(1).at("/tools/0/function/name").asText()).isEqualTo("writeSchedule");
+            assertThat(calls.get(1).path("response_format").isMissingNode()).isTrue();
+            assertThat(calls.get(1).path("reasoning_effort").asText()).isEqualTo("none");
             assertThat(calls.get(2).path("messages").toString()).contains("fixture-call", "SQLite transaction committed");
         } finally {
             server.stop(0);

@@ -135,7 +135,7 @@ public class AssistantService {
                     missing);
         }
         if (route.needsClarification()) return ChatReply.question("请补充需要安排的复习范围或时间。", null);
-        return proposal(plans.generate(sessionId, merged), today);
+        return proposal(plans.generate(sessionId, merged, message), today);
     }
 
     private ChatReply modify(String sessionId, Proposal pending, String explicitPlan, String active, String message,

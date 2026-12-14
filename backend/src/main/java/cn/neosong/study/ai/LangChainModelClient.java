@@ -8,6 +8,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.request.ChatRequestParameters;
+import dev.langchain4j.model.chat.request.ResponseFormat;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.MemoryId;
@@ -15,6 +17,7 @@ import dev.langchain4j.service.SystemMessage;
 import dev.langchain4j.service.UserMessage;
 import java.util.Map;
 import java.util.function.Supplier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -46,13 +49,20 @@ public class LangChainModelClient implements ModelClient {
     private final RoutingAi router;
     private final PlanningAi planner;
 
-    public LangChainModelClient(ChatModel model, Json json, ObjectMapper mapper, CourseMaterialService materials) {
+    public LangChainModelClient(ChatModel model, Json json, ObjectMapper mapper, CourseMaterialService materials,
+                                @Value("${app.model.base-url}") String baseUrl) {
         this.model = model;
         this.json = json;
         this.materials = materials;
+        boolean ark = ModelConfiguration.usesArk(baseUrl);
         ChatModel structured = new ChatModel() {
             @Override
             public ChatResponse doChat(ChatRequest request) {
+                if (ark) {
+                    var jsonFormat = ChatRequestParameters.builder().responseFormat(ResponseFormat.JSON).build();
+                    request = ChatRequest.builder().messages(request.messages())
+                            .parameters(request.parameters().overrideWith(jsonFormat)).build();
+                }
                 ChatResponse response = model.chat(request);
                 String text = response == null || response.aiMessage() == null ? null : response.aiMessage().text();
                 if (text == null || text.isBlank()) throw ApiException.modelError("模型返回空响应，可重试");
@@ -85,7 +95,7 @@ public class LangChainModelClient implements ModelClient {
     }
 
     @Override
-    public ReplanOutput replan(PlanningInput input) {
+    public ReplanOutput replan(ReplanInput input) {
         return invoke(() -> planner.replan(planningJson(input)));
     }
 
@@ -96,7 +106,7 @@ public class LangChainModelClient implements ModelClient {
         invoke(() -> confirmation.confirm(proposalId));
     }
 
-    private String planningJson(PlanningInput input) {
+    private String planningJson(Record input) {
         return json.write(Map.of("request", input, "courseMaterials", materials.contents()));
     }
 

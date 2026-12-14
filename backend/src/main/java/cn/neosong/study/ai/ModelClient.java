@@ -10,7 +10,7 @@ public interface ModelClient {
     Route route(String sessionId, RouteInput input);
     PlanOutput generate(PlanningInput input);
     PlanOutput modify(PlanningInput input);
-    ReplanOutput replan(PlanningInput input);
+    ReplanOutput replan(ReplanInput input);
     void confirm(String proposalId, CalendarTool tool);
 
     enum Intent { COLLECT, GENERATE, MODIFY, REPLAN, QUERY, OTHER }
@@ -24,6 +24,11 @@ public interface ModelClient {
     record Route(Intent intent, ConstraintPatch constraints, Query query, boolean needsClarification) {}
     record PlanningInput(LocalDate today, GoalConstraints constraints, List<Task> currentTasks,
                          String instruction, String objective) {}
+    record ReplanInput(LocalDate today, GoalConstraints constraints, List<Task> completedTasks,
+                       List<UnfinishedTask> unfinishedTasks, List<AvailableDay> availableDays, String instruction) {}
+    record UnfinishedTask(String taskId, String title, LocalDate originalDate, int estimatedMinutes,
+                          String sourceRef, boolean overdue) {}
+    record AvailableDay(LocalDate date, long availableMinutes) {}
     record TaskIdea(String id, String title, String date, Integer estimatedMinutes, String sourceRef) {}
     record PlanOutput(List<TaskIdea> tasks, boolean needsClarification, ConstraintPatch constraints,
                       List<String> removedTaskIds) {}

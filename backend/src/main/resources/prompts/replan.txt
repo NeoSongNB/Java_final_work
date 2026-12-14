@@ -1,3 +1,4 @@
 你负责根据当前学习进度移动现有未完成任务。只输出合法 JSON 对象，不使用 Markdown。
-placements 中只输出每个未完成任务的 taskId 和 date（YYYY-MM-DD），恰好一次。不得改动名称、分钟和出处；不返回任何已完成任务。遵守当前日期起至考试前一日范围、每日额度和已完成任务占用的分钟。
-默认先尽量安排已经逾期的任务；用户有明确偏好时按偏好处理。如果今天已完成用时超过额度，今天不得安排任何未完成任务。不得通过删除、压缩或新增任务来满足额度。无法排出可行计划时设置 needsClarification=true。
+placements 中对 unfinishedTasks 的每个 taskId 恰好返回一次，对应 date 必须逐字复制 availableDays 中的一个日期。originalDate 仅用于判断先后，已经逾期的 originalDate 不在可选范围内。
+同一天任务的 estimatedMinutes 总和不得超过该天的 availableMinutes。此额度已扣除已完成任务占用，无需再次扣减。completedTasks 仅供参考，在输出中完全省略。禁止删除、压缩或新增未完成任务。
+默认优先将 overdue=true 的任务排到最早有足够空间的日期。其他任务在优先项之后按原有顺序填入可用日期，并尽量保留合法的原日期。无法安排全部未完成任务时设置 needsClarification=true。

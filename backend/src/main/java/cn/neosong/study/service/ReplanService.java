@@ -65,9 +65,12 @@ public class ReplanService {
                         availability.weekdayMinutes(), availability.weekendMinutes(), goal.preferences());
             }
             LocalDate today = LocalDate.now(clock);
-            checkCapacity(plan.tasks(), goal, today);
-            var output = model.replan(new ModelClient.PlanningInput(today, goal, plan.tasks(), instruction,
-                    "仅移动未完成任务，默认优先安排逾期任务"));
+            var completed = plan.tasks().stream().filter(task -> task.status() == Task.Status.COMPLETED).toList();
+            var unfinished = plan.tasks().stream().filter(task -> task.status() == Task.Status.PENDING)
+                    .map(task -> new ModelClient.UnfinishedTask(task.id(), task.title(), task.date(), task.estimatedMinutes(),
+                            task.sourceRef(), task.isOverdueOn(today))).toList();
+            var days = availableDays(completed, unfinished, goal, today);
+            var output = model.replan(new ModelClient.ReplanInput(today, goal, completed, unfinished, days, instruction));
             var candidate = placements(output, plan.tasks());
             var warnings = validator.validate(candidate, goal, Kind.REPLAN, plan.tasks(), today);
             return proposals.preview(sessionId, replacesId, planId, Kind.REPLAN, plan.version(),
@@ -75,19 +78,16 @@ public class ReplanService {
         });
     }
 
-    private void checkCapacity(List<Task> tasks, GoalConstraints goal, LocalDate today) {
+    private List<ModelClient.AvailableDay> availableDays(List<Task> completed, List<ModelClient.UnfinishedTask> unfinished,
+                                                        GoalConstraints goal, LocalDate today) {
         Map<LocalDate, Long> used = new HashMap<>();
-        long pendingMinutes = 0;
-        long largest = 0;
-        for (Task task : tasks) {
-            if (task.status() == Task.Status.COMPLETED) {
-                used.merge(task.date(), task.estimatedMinutes().longValue(), Long::sum);
-            } else {
-                pendingMinutes += task.estimatedMinutes();
-                largest = Math.max(largest, task.estimatedMinutes());
-            }
+        for (Task task : completed) {
+            used.merge(task.date(), task.estimatedMinutes().longValue(), Long::sum);
         }
+        long pendingMinutes = unfinished.stream().mapToLong(ModelClient.UnfinishedTask::estimatedMinutes).sum();
+        long largest = unfinished.stream().mapToLong(ModelClient.UnfinishedTask::estimatedMinutes).max().orElse(0);
         if (pendingMinutes == 0) throw ApiException.validation("当前计划没有需要重排的未完成任务", null);
+        List<ModelClient.AvailableDay> days = new ArrayList<>();
         long total = 0;
         long largestWindow = 0;
         LocalDate start = today.isAfter(goal.startDate()) ? today : goal.startDate();
@@ -95,12 +95,14 @@ public class ReplanService {
             long free = Math.max(0, goal.minutesOn(date) - used.getOrDefault(date, 0L));
             total += free;
             largestWindow = Math.max(largestWindow, free);
+            if (free > 0) days.add(new ModelClient.AvailableDay(date, free));
         }
         if (pendingMinutes > total || largest > largestWindow) {
             throw ApiException.validation("考试前剩余时间不足或单项任务无法放入任何一天，请增加可用时间或明确调整目标范围",
                     Map.of("remainingMinutes", total, "pendingMinutes", pendingMinutes,
                             "largestTaskMinutes", largest, "largestAvailableDayMinutes", largestWindow));
         }
+        return List.copyOf(days);
     }
 
     private List<Task> placements(ModelClient.ReplanOutput output, List<Task> original) {

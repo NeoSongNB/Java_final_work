@@ -66,6 +66,10 @@ public class PlanService {
     }
 
     public Proposal generate(String sessionId, GoalConstraints constraints) {
+        return generate(sessionId, constraints, null);
+    }
+
+    Proposal generate(String sessionId, GoalConstraints constraints, String instruction) {
         return log.record(PLAN_GENERATE, sessionId, () -> {
             sessions.require(sessionId);
             var goal = goals.validate(constraints);
@@ -73,7 +77,7 @@ public class PlanService {
                 throw ApiException.validation("考试前没有可用日期，请调整可用时间", null);
             }
             var output = model.generate(new ModelClient.PlanningInput(LocalDate.now(clock), goal, List.of(),
-                    null, "分配复习和练习任务"));
+                    instruction, "分配复习和练习任务"));
             List<Task> candidate = materialize(output, List.of());
             var warnings = validator.validate(candidate, goal, Kind.CREATE, List.of(), LocalDate.now(clock));
             return proposals.preview(sessionId, null, null, Kind.CREATE, null,
