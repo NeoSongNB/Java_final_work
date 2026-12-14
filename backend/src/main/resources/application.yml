@@ -1,0 +1,19 @@
+spring:
+  application:
+    name: java-final-work
+  jackson:
+    deserialization:
+      accept-float-as-int: false
+      fail-on-trailing-tokens: true
+server:
+  address: ${SERVER_ADDRESS:127.0.0.1}
+  port: ${SERVER_PORT:8080}
+app:
+  database: ${APP_DB_PATH:data/study.db}
+  materials: ${APP_MATERIALS_PATH:classpath:course-material.txt}
+  schedule: ${APP_SCHEDULE_PATH:data/schedule.txt}
+  operations: ${APP_OPERATIONS_PATH:data/operations.txt}
+  model:
+    base-url: ${APP_MODEL_BASE_URL:https://api.deepseek.com}
+    name: ${APP_MODEL_NAME:deepseek-chat}
+    timeout: ${APP_MODEL_TIMEOUT:25s}

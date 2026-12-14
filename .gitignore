@@ -1,0 +1,14 @@
+**/target/
+/data/
+/backend/data/
+.env
+.env.*
+!.env.example
+.idea/
+*.iml
+*.sqlite*
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.log
