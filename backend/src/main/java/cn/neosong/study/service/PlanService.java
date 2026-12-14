@@ -17,8 +17,10 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 
@@ -106,9 +108,10 @@ public class PlanService {
         var output = model.modify(new ModelClient.PlanningInput(LocalDate.now(clock), goal, shown, instruction,
                 "只实施用户明确要求的修改"));
         List<Task> candidate = materialize(output, shown);
-        var warnings = validator.validate(candidate, goal, kind, original, LocalDate.now(clock));
+        GoalConstraints revisedGoal = modifyConstraints(goal, output.constraints());
+        var warnings = validator.validate(candidate, revisedGoal, kind, original, LocalDate.now(clock));
         return proposals.preview(sessionId, replacesId, planId, kind, baseVersion,
-                new Candidate(goal, candidate, shown, "待确认的计划修改", warnings));
+                new Candidate(revisedGoal, candidate, kind == Kind.UPDATE ? original : shown, "待确认的计划修改", warnings));
     }
 
     private List<Task> materialize(ModelClient.PlanOutput output, List<Task> current) {
@@ -120,6 +123,7 @@ public class PlanService {
         }
         Map<String, Task> existing = new HashMap<>();
         for (Task task : current) existing.put(task.id(), task);
+        Set<String> omitted = new HashSet<>(existing.keySet());
         List<Task> result = new ArrayList<>();
         for (ModelClient.TaskIdea item : output.tasks()) {
             if (item == null) throw ApiException.validation("候选任务不能为空", null);
@@ -128,6 +132,7 @@ public class PlanService {
             if (!current.isEmpty() && id != null && !id.isBlank()) {
                 old = existing.get(id);
                 if (old == null) throw ApiException.validation("候选任务使用了未知 ID", null);
+                omitted.remove(id);
             }
             LocalDate date = parseModelDate(item.date());
             String title = item.title() == null ? null : item.title().strip();
@@ -135,7 +140,24 @@ public class PlanService {
                     item.estimatedMinutes(), item.sourceRef(), old == null ? Task.Status.PENDING : old.status(),
                     old == null ? null : old.completedAt()));
         }
+        Set<String> declared = output.removedTaskIds() == null ? Set.of() : new HashSet<>(output.removedTaskIds());
+        if (!omitted.equals(declared) || declared.stream().anyMatch(id -> existing.get(id).status() == Task.Status.COMPLETED)) {
+            throw ApiException.validation("候选方案遗漏原任务 ID，或尝试删除已完成任务", null);
+        }
         return result.stream().sorted(Comparator.comparing(Task::date).thenComparing(Task::id)).toList();
+    }
+
+    private GoalConstraints modifyConstraints(GoalConstraints old, ModelClient.ConstraintPatch patch) {
+        if (patch == null) return old;
+        return goals.validate(new GoalConstraints(or(patch.goal(), old.goal()),
+                patch.startDate() == null ? old.startDate() : parseModelDate(patch.startDate()),
+                patch.examDate() == null ? old.examDate() : parseModelDate(patch.examDate()),
+                or(patch.weekdayMinutes(), old.weekdayMinutes()), or(patch.weekendMinutes(), old.weekendMinutes()),
+                or(patch.preferences(), old.preferences())));
+    }
+
+    private static <T> T or(T value, T fallback) {
+        return value == null ? fallback : value;
     }
 
     static LocalDate parseModelDate(String date) {

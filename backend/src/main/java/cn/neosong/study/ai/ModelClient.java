@@ -25,7 +25,8 @@ public interface ModelClient {
     record PlanningInput(LocalDate today, GoalConstraints constraints, List<Task> currentTasks,
                          String instruction, String objective) {}
     record TaskIdea(String id, String title, String date, Integer estimatedMinutes, String sourceRef) {}
-    record PlanOutput(List<TaskIdea> tasks, boolean needsClarification) {}
+    record PlanOutput(List<TaskIdea> tasks, boolean needsClarification, ConstraintPatch constraints,
+                      List<String> removedTaskIds) {}
     record Placement(String taskId, String date) {}
     record ReplanOutput(List<Placement> placements, boolean needsClarification) {}
 }

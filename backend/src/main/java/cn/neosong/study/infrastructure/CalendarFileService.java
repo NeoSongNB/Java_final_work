@@ -36,7 +36,13 @@ public class CalendarFileService {
     }
 
     public synchronized Schedule syncFromDatabase() {
-        String content = render();
+        String content;
+        try {
+            content = render();
+        } catch (IllegalStateException e) {
+            log.append(SCHEDULE_SYNC, "FAILED", null, "SCHEDULE_DATABASE_READ_FAILED");
+            return status("", false);
+        }
         Path temporary = null;
         try {
             if (matches(content)) {

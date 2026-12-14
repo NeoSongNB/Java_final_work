@@ -22,7 +22,8 @@ public class GoalValidator {
     public GoalConstraints validate(GoalConstraints goal) {
         List<String> missing = missingFields(goal);
         if (!missing.isEmpty()) throw ApiException.validation("请补齐复习目标与可用时间", missing);
-        if (!goal.startDate().isBefore(goal.examDate()) || goal.examDate().isAfter(goal.startDate().plusYears(1))) {
+        if (goal.startDate().getYear() < 1 || goal.examDate().getYear() > 9999
+                || !goal.startDate().isBefore(goal.examDate()) || goal.examDate().isAfter(goal.startDate().plusYears(1))) {
             throw ApiException.validation("开始日期必须早于考试日期，且复习期限最多一年", null);
         }
         validateMinutes(goal.weekdayMinutes(), goal.weekendMinutes());

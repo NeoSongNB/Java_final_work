@@ -18,7 +18,8 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class AssistantService {
-    private static final Pattern WEEKDAY = Pattern.compile("(?:下周|下星期|下礼拜|星期|礼拜|周)([一二三四五六日天])");
+    private static final Pattern EXAM_WEEKDAY = Pattern.compile(
+            "(?:考试(?:在|是)?\\s*)?(?:下周|下星期|下礼拜|星期|礼拜|周)([一二三四五六日天])(?=\\s*(?:考|[，,。]|$))");
     private static final Pattern EXPLICIT_DATE = Pattern.compile("[0-9]{1,4}[-/年][0-9]{1,2}[-/月][0-9]{1,2}|[0-9]{1,2}月[0-9]{1,2}[日号]");
     private static final Map<String, String> FIELD_LABELS = Map.of("goal", "复习目标", "startDate", "开始日期",
             "examDate", "具体考试日期", "weekdayMinutes", "工作日可用时间", "weekendMinutes", "周末可用时间");
@@ -156,13 +157,14 @@ public class AssistantService {
 
     private LocalDate resolveExam(String date, String message, LocalDate examWindow, LocalDate known) {
         boolean next = nextWeek(message);
-        var weekday = WEEKDAY.matcher(message);
-        if (examWindow != null && weekday.find() && (next || known == null)
-                && !message.contains("工作日") && !EXPLICIT_DATE.matcher(message).find()) {
+        var weekday = EXAM_WEEKDAY.matcher(message);
+        boolean hasWeekday = weekday.find() && !message.contains("周一到周五");
+        if (examWindow != null && hasWeekday && (next || known == null)
+                && !EXPLICIT_DATE.matcher(message).find()) {
             int offset = "一二三四五六日天".indexOf(weekday.group(1));
             return examWindow.plusDays(Math.min(6, offset));
         }
-        if (next && !EXPLICIT_DATE.matcher(message).find() && !WEEKDAY.matcher(message).find()) return null;
+        if (next && !EXPLICIT_DATE.matcher(message).find() && !hasWeekday) return null;
         return date == null ? known : PlanService.parseModelDate(date);
     }
 

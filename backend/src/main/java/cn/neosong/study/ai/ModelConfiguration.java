@@ -28,6 +28,10 @@ class ModelConfiguration {
                 }
             };
         }
+        return openAiCompatible(baseUrl, key, name, timeout);
+    }
+
+    static ChatModel openAiCompatible(String baseUrl, String key, String name, Duration timeout) {
         return OpenAiChatModel.builder().baseUrl(baseUrl).apiKey(key).modelName(name).temperature(0.0)
                 .timeout(timeout).maxRetries(0).logRequests(false).logResponses(false).build();
     }

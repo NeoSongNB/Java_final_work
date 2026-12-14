@@ -1,0 +1,146 @@
+# Java_final_work
+
+基于 LangChain4j 的个人 Java 考试复习助理。阶段一交付 Spring Boot REST 后端、SQLite 数据库、课程资料与自动化测试。用户可在多轮对话中补齐复习约束，预览计划或调整方案，明确确认后写入正式计划与本地日程。系统记录任务完成情况，在启动时提醒逾期未完成任务，并按进度重排剩余任务。
+
+## 本地运行
+
+需要 JDK 17+ 和 Maven。源码按 Java 17 编译，阶段一本机验证使用 JDK 25.0.3 和 Maven 3.9.16。先在仓库根目录执行以下命令。
+
+```powershell
+mvn -B -ntp -f backend/pom.xml clean verify
+java -jar backend/target/java-final-work-0.1.0.jar
+```
+
+服务默认绑定 `127.0.0.1:8080`。执行 `Invoke-RestMethod http://127.0.0.1:8080/api/health` 检查服务、数据库和课程资料。自动化测试使用临时目录和模拟模型，全量执行无需联网请求模型。未配置模型时，生成、对话等需要模型的操作返回 `503 MODEL_UNAVAILABLE`，健康检查、资料、已有计划和日程仍可访问。
+
+| 环境变量 | 默认值或用途 |
+| --- | --- |
+| `APP_MODEL_API_KEY` | 当前模型供应商的 API Key，仅从进程环境变量读取 |
+| `DEEPSEEK_API_KEY` | 默认 DeepSeek 地址可使用此环境变量作为备用配置 |
+| `APP_MODEL_BASE_URL` | `https://api.deepseek.com`。使用其他 OpenAI 兼容供应商时填其 API 基地址，例如 `https://api.openai.com/v1` |
+| `APP_MODEL_NAME` | `deepseek-chat`。配置其他供应商时同步指定支持 Tool Calling 的模型 |
+| `APP_MODEL_TIMEOUT` | `25s`，一次 HTTP 请求的超时设置 |
+| `SERVER_ADDRESS` / `SERVER_PORT` | `127.0.0.1` / `8080` |
+| `APP_DB_PATH` | `data/study.db` |
+| `APP_MATERIALS_PATH` | `classpath:course-material.txt`，也可指定 UTF-8 文本文件 |
+| `APP_SCHEDULE_PATH` | `data/schedule.txt` |
+| `APP_OPERATIONS_PATH` | `data/operations.txt` |
+
+相对路径以进程工作目录为准。数据库、日程与操作日志使用不同文件。课程资料每行按 `ref|章节|标题|摘要|正文` 编写，ref 唯一。运行记录放在被 Git 忽略的 `data/` 下。模型请求和响应日志在适配器中关闭。
+
+## 业务流程
+
+1. `AssistantService` 用 LangChain4j 的结构化 DTO 提取意图与约束。进程内窗口记忆按会话隔离，SQLite 保存业务上下文。日期使用 `Asia/Shanghai` 业务时钟，考试当天不排任务。结构化请求缺少目标或考试日时返回校验错误，多轮对话会追问。
+2. `PlanService` 和 `ReplanService` 将约束、有效 task ID 及课程资料交给模型。Java 校验出处、日期、分钟及冻结的完成记录，候选方案写入 `proposals`。初次安排分配稳定 UUID，修改保留原任务 ID。重排只允许移动现有未完成任务的日期。若今日已完成时长超过新额度，预览显示冲突提示，只有明确确认才应用方案。
+3. 确认接口核验会话和待确认版本，绑定 60 秒的一次性授权。LangChain4j 在确认请求中注册 `CalendarTool.writeSchedule`，工具参数只有提案 ID。工具验证授权后通过同一 JDBC 事务写入计划、任务和提案状态。计划更新、重排及任务完成都会递增 `version`，旧提案返回 `409 STALE_PROPOSAL`。
+4. `CalendarFileService` 从 SQLite 完整重建 UTF-8 日程，写临时文件后替换。`scheduleSynced=false` 时，确认或完成结果仍反映已提交的数据库状态，可调用同步接口恢复。启动时重试日程投影并逐项提醒逾期任务。当日未完成任务不计逾期。
+
+### 数据库与文件
+
+| 位置 | 保存内容 |
+| --- | --- |
+| `plans` | 已确认计划的约束、版本和时间戳 |
+| `tasks` | 关联计划的稳定任务 ID、日期、时长、出处和完成时间 |
+| `proposals` | CREATE、UPDATE、REPLAN 候选、基准版本与处理状态 |
+| `chat_sessions` | 对话已收集的约束、最近关联的计划和提案 |
+| `schedule.txt` | 由正式计划生成的 TSV，包含 planId、taskId、标题、日期、分钟、出处、状态 |
+| `operations.txt` | 追加时间、业务操作、结果、实体 ID 和简要状态 |
+
+`schema.sql` 在空目录启动时建表。连接启用 SQLite 外键与 5 秒 busy timeout，业务更新使用 PreparedStatement 和 JDBC 事务。进度的 `completionRate` 为 0–1，零任务返回 0。
+
+## HTTP API
+
+成功响应为 `{"data":...}`，错误响应含 `code`、`message`、`details`。JSON 字段使用 camelCase，业务日期以 YYYY-MM-DD 表示。修改目标需要澄清时返回 `data.kind=QUESTION`，校验失败返回 `400 VALIDATION_FAILED`。模型超时或限流返回 `503 MODEL_UNAVAILABLE`，空响应、无效 JSON 或确认时模型跳过工具返回 `502 MODEL_ERROR`。HTTP 200 的确认结果使用 `status` 与 `scheduleSynced` 分别表示落库与文件同步结果。
+
+| Method | Path | 用途 |
+| --- | --- | --- |
+| GET | `/api/health` | 应用、SQLite 与课程资料状态 |
+| GET | `/api/materials` | 知识点 ref、章节、标题和摘要 |
+| GET | `/api/materials/{ref}` | 查询知识点正文 |
+| POST | `/api/chat/sessions` | 创建会话 |
+| POST | `/api/chat` | 多轮约束收集、生成、修改、重排或查询 |
+| POST | `/api/plans/drafts` | 根据结构化约束生成 CREATE 提案 |
+| GET | `/api/plans` | 已确认计划列表 |
+| GET | `/api/plans/{id}` | 已确认计划及任务 |
+| POST | `/api/plans/{id}/modify` | 以自然语言生成 UPDATE 提案 |
+| GET | `/api/proposals/{id}` | 提案状态及修改差异 |
+| POST | `/api/proposals/{id}/modify` | 修改待确认提案 |
+| POST | `/api/proposals/{id}/confirm` | 明确确认，由工具落库 |
+| POST | `/api/proposals/{id}/reject` | 拒绝待确认提案 |
+| GET | `/api/plans/{id}/tasks?status=&overdue=` | 可选按状态及是否逾期过滤 |
+| PATCH | `/api/tasks/{id}/complete` | 幂等标记任务完成 |
+| GET | `/api/plans/{id}/progress` | 完成、未完成、逾期和完成率 |
+| GET | `/api/reminders/overdue` | 逾期未完成任务 |
+| POST | `/api/plans/{id}/replan` | 预览剩余任务重排与差异 |
+| GET | `/api/schedule` | 返回正式日程内容和同步状态 |
+| POST | `/api/schedule/sync` | 重试同步已确认日程 |
+
+### 请求与响应示例
+
+健康检查与会话创建可直接执行。对话、生成草稿和首次确认需要配置模型。示例日期根据业务日期生成。
+
+```powershell
+$api = 'http://127.0.0.1:8080/api'
+function Post-StudyJson($path, $body) {
+    Invoke-RestMethod -Method Post -Uri "$api$path" -ContentType 'application/json' -Body (
+        [Text.Encoding]::UTF8.GetBytes(($body | ConvertTo-Json -Depth 8))
+    )
+}
+
+Invoke-RestMethod "$api/health"
+$sessionId = (Invoke-RestMethod -Method Post "$api/chat/sessions").data.sessionId
+# 对话示例
+Post-StudyJson '/chat' @{sessionId=$sessionId; message='下周考 Java，工作日每天只有45分钟'}
+
+# 也可直接提供结构化约束
+$today = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTimeOffset]::UtcNow, 'China Standard Time').Date
+$draft = (Post-StudyJson '/plans/drafts' @{
+    sessionId=$sessionId
+    constraints=@{
+        goal='复习 Java 集合与并发'
+        startDate=$today.ToString('yyyy-MM-dd')
+        examDate=$today.AddDays(8).ToString('yyyy-MM-dd')
+        weekdayMinutes=45
+        weekendMinutes=60
+        preferences=@('多做练习')
+    }
+}).data
+Invoke-RestMethod "$api/proposals/$($draft.proposalId)"
+
+# 查看方案并决定确认后，再执行
+$result = (Post-StudyJson "/proposals/$($draft.proposalId)/confirm" @{
+    sessionId=$sessionId; confirmed=$true
+}).data
+$result | Select-Object status,scheduleSynced,message
+Invoke-RestMethod "$api/plans/$($result.plan.id)/progress"
+```
+
+缺信息的对话返回示例：
+
+```json
+{"data":{"kind":"QUESTION","message":"请补充具体考试日期、周末可用时间。","missingFields":["examDate","weekendMinutes"]}}
+```
+
+重排请求体示例：
+
+```json
+{"sessionId":"调用创建会话接口取得的 ID","instruction":"优先安排逾期任务","availability":{"weekdayMinutes":30,"weekendMinutes":60}}
+```
+
+重排响应的 `data` 含 `proposalId`、`baseVersion`、`changes`、`beforeSummary`、`afterSummary`、`validation`。检查差异和提示后可以沿用确认接口并带上 `baseVersion`。
+
+```json
+{"data":{"total":4,"completed":2,"pending":2,"overdue":1,"completionRate":0.5}}
+```
+
+旧版本确认失败示例：
+
+```json
+{"code":"STALE_PROPOSAL","message":"计划版本已变化，请重新预览","details":{}}
+```
+
+## 阶段一验证
+
+- `PhaseOneIntegrationTest` 使用固定上海时区时钟、隔离的 SQLite 和模拟 ChatModel，覆盖三个指定案例、剩余任务重排、确认权限与幂等、坏 JSON、超时与限流映射、文件恢复、外键和事务回滚。
+- `ModelHttpIntegrationTest` 用回环地址模拟 OpenAI 兼容 API，实际使用 LangChain4j HTTP 客户端收发结构化输出和工具消息，校验 SQLite 落库及日程同步。
+- 真实供应商端到端调用未执行，待使用经确认的供应商、模型和凭据验证。
